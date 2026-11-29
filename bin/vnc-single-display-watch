@@ -85,21 +85,27 @@ with_lock() {
     rmdir "$LOCK_DIR" 2>/dev/null
 }
 
+# vncdisplay exits with this status when the displays are asleep. Their layout
+# reads as extended then even while mirrored, and the window server restores
+# the real layout on wake, so nothing is decided until they wake.
+ASLEEP=3
+
 do_mirror_on() {
     mark_seen
-    # A flag that outlived the mirror it described would suppress every later
-    # session, since the watcher skips mirroring whatever it already owns.
-    if [ -e "$OWN_FLAG" ]; then
-        "$BIN" is-mirrored && return 0
-        rm -f "$OWN_FLAG"
-        log "ownership flag cleared - the layout was no longer mirrored"
-    fi
-    if "$BIN" is-mirrored; then
-        log "already mirrored outside this watcher - leaving it alone"
+    local state
+    "$BIN" is-mirrored; state=$?
+    [ "$state" -eq "$ASLEEP" ] && return 0
+    if [ "$state" -eq 0 ]; then
+        [ -e "$OWN_FLAG" ] || log "already mirrored outside this watcher - leaving it alone"
         return 0
     fi
+    # Ownership is taken before the attempt and never dropped on an extended
+    # reading. A reconfiguration that reports failure can still land later,
+    # and a mirror the watcher does not own is never restored. An owned layout
+    # that reads as extended is simply mirrored again, so a stale flag cannot
+    # suppress later sessions either.
+    [ -e "$OWN_FLAG" ] || : >"$OWN_FLAG"
     if "$BIN" mirror; then
-        : >"$OWN_FLAG"
         log "MIRROR ON"
     else
         log "MIRROR ON FAILED"
@@ -109,10 +115,15 @@ mirror_on() { with_lock do_mirror_on; }
 
 do_mirror_off() {
     [ -e "$OWN_FLAG" ] || return 0
-    if "$BIN" unmirror; then
+    local rc
+    "$BIN" unmirror; rc=$?
+    # Restoring while asleep would change nothing, and the wake would bring the
+    # mirror back with the flag gone. Keep ownership and retry after wake.
+    [ "$rc" -eq "$ASLEEP" ] && return 0
+    if [ "$rc" -eq 0 ]; then
         rm -f "$OWN_FLAG" "$SEEN_FILE" "$START_FILE"
         log "MIRROR OFF - original layout restored after ${1:-?}"
-    elif ! "$BIN" is-mirrored; then
+    elif "$BIN" is-mirrored; [ $? -eq 1 ]; then
         # The layout is already extended, so something else restored it. The
         # flag has to go even though the restore failed, or every following
         # tick retries a restore that has nothing left to undo.

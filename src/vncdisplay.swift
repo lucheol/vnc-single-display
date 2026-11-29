@@ -42,6 +42,18 @@ func onlineDisplays() -> [CGDirectDisplayID] {
     return Array(ids.prefix(Int(count)))
 }
 
+// While the displays sleep, a hardware-mirrored secondary reports that it mirrors
+// nothing, so the layout reads as extended when it is not. Any reconfiguration
+// requested then is held by the window server until wake and lands later,
+// outside the caller's control. Neither the state nor a change can be trusted
+// until the displays wake.
+func asleep() -> Bool {
+    onlineDisplays().contains { CGDisplayIsAsleep($0) != 0 }
+}
+
+// Exit status for "the displays are asleep; ask again once they wake".
+let ASLEEP: Int32 = 3
+
 func mirrored() -> Bool {
     let main = CGMainDisplayID()
     return onlineDisplays().contains { $0 != main && CGDisplayMirrorsDisplay($0) != NULL_DISPLAY }
@@ -49,7 +61,7 @@ func mirrored() -> Bool {
 
 func status() {
     let main = CGMainDisplayID()
-    print(mirrored() ? "state: MIRRORED" : "state: extended")
+    print(asleep() ? "state: unknown (displays asleep)" : mirrored() ? "state: MIRRORED" : "state: extended")
     for id in onlineDisplays() {
         let bounds = CGDisplayBounds(id)
         let mode = CGDisplayCopyDisplayMode(id)
@@ -108,7 +120,12 @@ func setMirroring(_ on: Bool) -> Bool {
     return true
 }
 
-switch CommandLine.arguments.dropFirst().first {
+let command = CommandLine.arguments.dropFirst().first
+if ["mirror", "unmirror", "is-mirrored"].contains(command), asleep() {
+    exit(ASLEEP)
+}
+
+switch command {
 case "status", nil:
     status()
 case "mirror":

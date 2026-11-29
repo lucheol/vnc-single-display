@@ -97,7 +97,7 @@ The helper is also useful on its own:
 vncdisplay status        # show every display, its origin, resolution and scale
 vncdisplay mirror        # collapse to a single display now
 vncdisplay unmirror      # restore the previous layout
-vncdisplay is-mirrored   # exit 0 if mirrored, 1 if not — for scripting
+vncdisplay is-mirrored   # exit 0 if mirrored, 1 if not, 3 if the displays are asleep — for scripting
 ```
 
 Example:
@@ -182,7 +182,9 @@ tail -20 ~/Library/Logs/vnc-single-display.log
 
 **Stuck mirrored.** `vncdisplay unmirror` fixes it immediately. If it keeps happening, the log will say which guard failed.
 
-**Nothing happens on connect, and the log repeats `MIRROR OFF FAILED - still mirrored`.** The ownership flag outlived the mirror it described: something restored the layout without the watcher noticing, and the watcher keeps retrying a restore that has nothing left to undo. Because it will not mirror a layout it believes it already owns, every later connection is skipped. The watcher now reconciles the flag against the real display state and clears it on its own, so this resolves itself within a second. To clear it by hand, remove `~/.local/state/vnc-single-display/owned-by-watcher` and restart the agent with `launchctl kickstart -k gui/$(id -u)/io.github.lucheol.vnc-single-display`.
+**Nothing happens on connect, and the log repeats `MIRROR OFF FAILED - still mirrored`.** The ownership flag outlived the mirror it described: something restored the layout without the watcher noticing, and the watcher keeps retrying a restore that has nothing left to undo. Because it will not mirror a layout it believes it already owns, every later connection is skipped. The watcher now mirrors again whenever it owns a layout that reads as extended, so the next connection is collapsed as usual. To clear it by hand, remove `~/.local/state/vnc-single-display/owned-by-watcher` and restart the agent with `launchctl kickstart -k gui/$(id -u)/io.github.lucheol.vnc-single-display`.
+
+**Stuck mirrored after the Mac slept during a session.** While the displays sleep, macOS reports a mirrored secondary as mirroring nothing, and holds any reconfiguration until wake. Older versions took that reading at face value, dropped the ownership flag, and on wake found a mirror they no longer owned — logged as `ownership flag cleared - the layout was no longer mirrored` followed by `MIRROR ON FAILED`. The watcher now makes no decision while the displays are asleep and restores after they wake. Run `vncdisplay unmirror` once to recover from an older version.
 
 **Restoring feels slow.** Closing a session that ran for at least `VNCSD_STABLE` seconds restores the layout immediately. If yours are shorter than that, they are being treated as failed attempts and held for `VNCSD_GRACE`; lower `VNCSD_STABLE`.
 
